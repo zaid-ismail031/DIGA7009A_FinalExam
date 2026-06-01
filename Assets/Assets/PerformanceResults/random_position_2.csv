@@ -1,8 +1,0 @@
-Depth,MinimaxNodes,MinimaxTimeMs,AlphaBetaNodes,AlphaBetaTimeMs,PruningEfficiency
-1,7,0,7,0,0.0000
-2,42,0,42,0,0.0000
-3,286,0,167,0,0.4161
-4,1518,1,464,0,0.6943
-5,9900,9,1289,0,0.8698
-6,52677,62,2538,2,0.9518
-7,334751,330,7591,6,0.9773

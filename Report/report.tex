@@ -1,0 +1,589 @@
+\documentclass[12pt, a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{geometry}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{setspace}
+\usepackage{parskip}
+\usepackage[backend=biber, style=ieee]{biblatex}
+
+\addbibresource{references.bib}
+
+\geometry{margin=2.5cm}
+\onehalfspacing
+
+\lstset{
+  language=[Sharp]C,
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{blue}\bfseries,
+  commentstyle=\color{gray},
+  stringstyle=\color{red},
+  numbers=left,
+  numberstyle=\tiny\color{gray},
+  frame=single,
+  breaklines=true,
+  captionpos=b
+}
+
+\title{
+  \textbf{Connect Four with Adversarial AI and Dynamic Difficulty Adjustment} \\
+  \large DIGA7009A - AI-Enhanced Gameplay \\
+  \large Final Examination Project
+}
+\author{Zaid Ismail \\ 1695814 \\ University of the Witwatersrand}
+\date{2026}
+
+\begin{document}
+
+\maketitle
+\newpage
+\tableofcontents
+\newpage
+
+% ====================================================================================
+\section{Introduction}
+% ====================================================================================
+
+Adversarial search is one of the core problems in artificial intelligence, providing a setting in which an AI agent's decision-making can be tested \cite{russell2021}. Board games are good testbeds for these techniques, from Shannon's early formalisation of chess-playing programs \cite{shannon1950} to the complete solution of Connect Four by Allis \cite{allis1988}. This project applies classical adversarial search methods to a fully playable Connect Four prototype built in Unity, and extends the system with a contemporary dynamic difficulty adjustment mechanism.
+
+The core of the system comprises a depth-limited minimax search with alpha--beta pruning. A heuristic evaluation function scores non-terminal board states by analysing sliding windows of four cells across every row, column, and diagonal, combined with a centre-column control bonus. The evaluation is designed to reflect the strategic objectives of the game i.e. building threats, blocking the opponent, and preferring faster wins over slower ones. Both the plain minimax and the alpha--beta variant are implemented behind a single interface, enabling direct experimental comparison of node expansions and execution time at identical search depths.
+
+The project also integrates dynamic difficulty adjustment (DDA) as the selected advanced AI technique. The DDA system maps five discrete difficulty levels to different search depths and randomised mistake probabilities, and adjusts the level at runtime using a streak-based mechanism. Two consecutive player wins raise the difficulty, while two consecutive AI wins lower it. This approach keeps the AI challenge close to the player's demonstrated skill level without requiring explicit player modeling \cite{hunicke2005}.
+
+% ====================================================================================
+\section{Game Rules and State Representation}
+% ====================================================================================
+
+\subsection{Game Rules}
+
+Connect Four is a two-player, zero-sum, perfect-information board game played on a vertical grid of 6 rows and 7 columns. Players alternate turns, dropping one piece at a time into a column of their choice. The piece falls to the lowest unoccupied row in that column. The first player to form a connected line of four pieces (horizontally, vertically, or diagonally) wins the game. If all 42 cells are filled without either player forming a line of four, the game ends in a draw.
+
+\subsection{State Representation}
+
+The board state is represented by a two-dimensional integer array of size $6 \times 7$. Each cell holds one of three values. 0 represents an empty cell, 1 for a Player~1 occupied cell, and 2 for Player~2. Two additional variables track the game state: \texttt{currentPlayer} records whose turn it is, and \texttt{moveCount} records the total number of pieces placed.
+% ====================================================================================
+\section{Minimax Implementation}
+% ====================================================================================
+
+\subsection{Algorithm Description}
+
+Minimax is a recursive search algorithm for two-player, zero-sum games \cite{russell2021}. It works on the assumption that both players play optimally. The maximising player picks the move that leads to the highest score, and the minimising player picks the move that leads to the lowest score. The algorithm builds a game tree by alternating between these two perspectives at each depth level \cite{shannon1950}.
+
+\subsection{Pseudocode}
+
+\begin{verbatim}
+function Minimax(board, depth, isMaximising):
+    nodesExplored += 1
+
+    if depth == 0 or board is terminal:
+        return Evaluate(board, maximisingPlayer, depth)
+
+    if isMaximising:
+        best = -INF
+        for each column in GetOrderedLegalMoves(board):
+            row = board.DropPiece(column)
+            score = Minimax(board, depth - 1, false)
+            board.UndoMove(column, row)
+            best = max(best, score)
+        return best
+    else:
+        best = +INF
+        for each column in GetOrderedLegalMoves(board):
+            row = board.DropPiece(column)
+            score = Minimax(board, depth - 1, true)
+            board.UndoMove(column, row)
+            best = min(best, score)
+        return best
+\end{verbatim}
+
+\subsection{Implementation Details}
+
+The search is initiated by the \texttt{FindBestMove} method, which resets the node counter, records the current player as the maximising player, and starts a stopwatch for timing. It then iterates over all legal moves (ordered centre-first for consistency with the alpha-beta variant), calls the recursive \texttt{Minimax} method for each, and tracks the move that produces the highest score.
+
+The board is modified in place during the search. Each recursive call uses \texttt{DropPiece} to apply a move and \texttt{UndoMove} to reverse it after the recursive evaluation returns. This avoids allocating a new board object at every node. The \texttt{DropPiece} method places the current player's piece and switches the turn, and \texttt{UndoMove} clears the cell and switches the turn back. Because the board tracks whose turn it is internally, the \texttt{isMaximising} flag and the board's \texttt{currentPlayer} stay synchronised automatically.
+
+% ====================================================================================
+\section{Alpha--Beta Pruning}
+% ====================================================================================
+
+\subsection{Algorithm Description}
+
+Alpha-beta pruning is an optimisation of the minimax algorithm that produces identical results while exploring fewer nodes \cite{knuth1975}. It works by maintaining two bounds during the search. Alpha, which is the best score the maximising player can guarantee so far, and beta, the best score the minimising player can guarantee so far. When the algorithm determines that a branch cannot possibly influence the final decision, because the current node's score has exceeded the opponent's best alternative, it stops exploring that branch early. This is called a cutoff.
+
+The algorithm is guaranteed to return the same result as plain minimax because it only prunes branches that cannot affect the root decision.
+
+\subsection{Pseudocode}
+
+\begin{verbatim}
+function AlphaBeta(board, depth, alpha, beta, isMaximising):
+    nodesExplored += 1
+
+    if depth == 0 or board is terminal:
+        return Evaluate(board, maximisingPlayer, depth)
+
+    if isMaximising:
+        best = -INF
+        for each column in GetOrderedLegalMoves(board):
+            row = board.DropPiece(column)
+            score = AlphaBeta(board, depth - 1, alpha, beta, false)
+            board.UndoMove(column, row)
+            best = max(best, score)
+            alpha = max(alpha, best)
+            if beta <= alpha:
+                break       -- beta cutoff
+        return best
+    else:
+        best = +INF
+        for each column in GetOrderedLegalMoves(board):
+            row = board.DropPiece(column)
+            score = AlphaBeta(board, depth - 1, alpha, beta, true)
+            board.UndoMove(column, row)
+            best = min(best, score)
+            beta = min(beta, best)
+            if beta <= alpha:
+                break       -- alpha cutoff
+        return best
+\end{verbatim}
+
+\subsection{Move Ordering}
+
+The effectiveness of alpha-beta pruning depends heavily on the order in which moves are examined. If strong moves are tried first, the alpha and beta bounds tighten quickly and more branches are pruned. If weak moves are tried first, the bounds remain loose and pruning provides little benefit \cite{russell2021}.
+
+The implementation uses a static centre-first column ordering. Column 3 (the centre) is tried first because centre moves participate in the most possible four-in-a-row lines and tend to be strategically stronger. Columns 2 and 4 (adjacent to centre) are tried next, and the edge columns are tried last.
+
+The same column ordering is used for both the plain minimax and alpha-beta variants. This ensures that the experimental comparison measures only the effect of pruning, not the effect of different move orderings.
+
+
+\subsection{Implementation Details}
+
+The plain minimax and alpha-beta algorithms are both implemented in the \texttt{MinimaxSolver} class. The public entry point, \texttt{FindBestMove}, takes a boolean parameter \texttt{useAlphaBeta}. When set to false, it calls the \texttt{Minimax} method. When set to true, it calls \texttt{MinimaxAlphaBeta} with initial bounds of $-\infty$ and $+\infty$. Both methods use the same heuristic evaluator, the same move ordering, and the same node counter, so the only difference between the two code paths is whether pruning is applied.
+
+This single-interface design was chosen specifically to support easier experimental comparison.
+
+
+
+% ====================================================================================
+\section{Heuristic Evaluation Function}
+% ====================================================================================
+
+\subsection{Algorithm Description}
+
+The heuristic evaluation function is called at every leaf node of the minimax search tree. Its purpose is to estimate how favourable a non-terminal board state is for the maximising player, returning a positive score for advantageous positions and a negative score for disadvantageous ones. Because the function can potentially be called thousands of times per AI move, it must be computationally cheap while still capturing the strategically important features of the position.
+
+The evaluation is always computed from the perspective of the maximising player, which is set once at the start of the search. This means the minimax algorithm can use the returned score directly without negating or transforming it. Maximising nodes seek the highest score and minimising nodes seek the lowest, and both interpret the same score consistently.
+
+The function combines three components: terminal state detection (which produces exact scores for wins, losses, and draws), a sliding window analysis (which estimates positional strength from threat patterns), and a centre column bonus (which rewards control of the strategically strongest column). These components are summed into a single integer score.
+
+
+\subsection{Pseudocode}
+
+\begin{verbatim}
+function Evaluate(board, maximisingPlayer, depth):
+    opponent = GetOpponent(maximisingPlayer)
+
+    if board has win for maximisingPlayer:
+        return +100000 + depth
+    if board has win for opponent:
+        return -(100000 + depth)
+    if board is full:
+        return 0
+
+    score = 0
+    score += CentreColumnControl(board, maximisingPlayer)
+    score += WindowAnalysis(board, maximisingPlayer, opponent)
+    return score
+
+function CentreColumnControl(board, player):
+    score = 0
+    for each row in board:
+        if board[row, 3] == player:
+            score += 6
+    return score
+
+function WindowAnalysis(board, player, opponent):
+    score = 0
+    for each window of 4 cells (horizontal, vertical, both diagonals):
+        playerCount = count of player pieces in window
+        opponentCount = count of opponent pieces in window
+        emptyCount = count of empty cells in window
+        score += ScoreWindow(playerCount, opponentCount, emptyCount)
+    return score
+
+function ScoreWindow(playerCount, opponentCount, emptyCount):
+    if playerCount > 0 and opponentCount > 0:
+        return 0                            -- blocked window
+    if playerCount == 3 and emptyCount == 1:
+        return +100
+    if playerCount == 2 and emptyCount == 2:
+        return +10
+    if playerCount == 1 and emptyCount == 3:
+        return +1
+    if opponentCount == 3 and emptyCount == 1:
+        return -100
+    if opponentCount == 2 and emptyCount == 2:
+        return -10
+    return 0
+\end{verbatim}
+\subsection{Scoring Components}
+
+\subsubsection{Terminal State Detection}
+
+Before computing any heuristic estimate, the function checks whether the board is in a terminal state. If the maximising player has won, the function returns $+100{,}000 + \text{depth}$. If the opponent has won, it returns $-(100{,}000 + \text{depth})$. If the board is full with no winner, it returns 0. The depth term serves as a tiebreaker between wins at different distances from the current position. This causes the AI to prefer faster wins and slower losses, which produces more natural-looking play.
+
+\subsubsection{Sliding Window Analysis}
+
+The window analysis scans every possible group of four consecutive cells on the board in all four directions. For each window, the function counts how many cells belong to the maximising player, how many belong to the opponent, and how many are empty.
+
+\subsubsection{Centre Column Control}
+
+The centre column (column 3) receives a bonus of $+6$ for each piece the maximising player has placed in it. This reflects the geometric advantage of the centre: a piece in column 3 participates in more possible four-in-a-row lines than a piece in any other column. Specifically, a piece in the centre of the board can contribute to horizontal, vertical, and both diagonal lines in every direction, while a piece on the edge is limited by the board boundary.
+
+The bonus of 6 per piece was chosen through playtesting. Values below 4 caused the AI to ignore the centre in favour of edge threats, producing weak opening play. Values above 10 caused the AI to stack pieces in the centre column obsessively, even when better moves were available elsewhere. A bonus of 6 produces a moderate centre preference that influences the opening but does not override tactical considerations in the mid-game.
+
+\subsection{Justification}
+
+The three-component design balances strategic depth against evaluation speed. Terminal detection ensures the AI never overlooks a guaranteed win or loss. The sliding window analysis captures how close a player is to completing a line (the most important tactical consideration of Connect Four) without requiring complex pattern matching or lookahead. The centre bonus encodes the single most important positional principle in Connect Four using a constant-time addition.
+
+% ====================================================================================
+\section{Complexity and Performance Analysis}
+% ====================================================================================
+
+\subsection{Theoretical Complexity}
+
+\begin{itemize}
+  \item \textbf{Minimax time complexity:} $O(b^d)$ where $b$ is the branching factor (up to 7) and $d$ is the search depth \cite{russell2021}.
+  \item \textbf{Minimax space complexity:} $O(b \times d)$ for the recursion stack \cite{russell2021}. In-place move/undo avoids additional board allocations.
+  \item \textbf{Alpha-beta best case:} $O(b^{d/2})$ with perfect move ordering, effectively doubling the searchable depth for the same cost \cite{knuth1975}.
+  \item \textbf{Alpha-beta worst case:} $O(b^d)$ i.e. identical to plain minimax if moves are ordered worst-first \cite{knuth1975}.
+  \item \textbf{Heuristic evaluation:} $O(1)$ per call.
+\end{itemize}
+
+\subsection{Empirical Results}
+
+The \texttt{PerformanceTestController} ran the minimax and alpha-beta algorithms on four board configurations, which consisted of an empty board and three random mid-game positions generated by playing 8, 12, and 16 random moves respectively. At each configuration, both algorithms were run at depths 1 through 7, recording the number of nodes explored and the elapsed time in milliseconds. The results are presented in Tables~\ref{tab:nodes}--\ref{tab:rand3} and Figures~\ref{fig:comparison}--\ref{fig:pruning}.
+
+
+\begin{table}[H]
+\centering
+\caption{Node expansions: Minimax vs Alpha--Beta pruning (empty board, Player~1 to move)}
+\label{tab:nodes}
+\begin{tabular}{@{}crrr@{}}
+\toprule
+Depth & Minimax Nodes & Alpha-Beta Nodes & Pruning (\%) \\
+\midrule
+1 &          7 &      7 &  0.00 \\
+2 &         56 &     56 &  0.00 \\
+3 &        399 &    187 & 53.13 \\
+4 &      2\,800 &    624 & 77.71 \\
+5 &     19\,607 &  2\,209 & 88.73 \\
+6 &    137\,256 &  7\,112 & 94.82 \\
+7 &    960\,792 & 22\,022 & 97.71 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Execution time: Minimax vs Alpha-Beta pruning (empty board)}
+\label{tab:time}
+\begin{tabular}{@{}crrr@{}}
+\toprule
+Depth & Minimax (ms) & Alpha-Beta (ms) & Speedup \\
+\midrule
+1 &     0 &  0 & N/A \\
+2 &     0 &  0 & N/A \\
+3 &     0 &  0 & N/A \\
+4 &     3 &  0 & $>$3$\times$ \\
+5 &    22 &  2 & 11$\times$ \\
+6 &   165 &  7 & 23.6$\times$ \\
+7 & 1\,129 & 23 & 49.1$\times$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Tables~\ref{tab:rand1}--\ref{tab:rand3} present the same comparison on three random mid-game positions generated by playing 8, 12, and 16 random moves respectively. These positions have fewer legal moves and asymmetric board states, providing a broader evaluation of pruning behaviour across different game stages.
+
+\begin{table}[H]
+\centering
+\caption{Node expansions: random mid-game position (8 moves played)}
+\label{tab:rand1}
+\begin{tabular}{@{}crrr@{}}
+\toprule
+Depth & Minimax Nodes & Alpha--Beta Nodes & Pruning (\%) \\
+\midrule
+1 &          7 &      7 &  0.00 \\
+2 &         56 &     56 &  0.00 \\
+3 &        399 &    199 & 50.13 \\
+4 &      2\,800 &    835 & 70.18 \\
+5 &     19\,233 &  2\,309 & 87.99 \\
+6 &    133\,437 &  8\,116 & 93.92 \\
+7 &    894\,575 & 23\,060 & 97.42 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Node expansions: random mid-game position (12 moves played)}
+\label{tab:rand2}
+\begin{tabular}{@{}crrr@{}}
+\toprule
+Depth & Minimax Nodes & Alpha--Beta Nodes & Pruning (\%) \\
+\midrule
+1 &          7 &      7 &  0.00 \\
+2 &         42 &     42 &  0.00 \\
+3 &        286 &    167 & 41.61 \\
+4 &      1\,518 &    464 & 69.43 \\
+5 &      9\,900 &  1\,289 & 86.98 \\
+6 &     52\,677 &  2\,538 & 95.18 \\
+7 &    334\,751 &  7\,591 & 97.73 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Node expansions: random mid-game position (16 moves played)}
+\label{tab:rand3}
+\begin{tabular}{@{}crrr@{}}
+\toprule
+Depth & Minimax Nodes & Alpha--Beta Nodes & Pruning (\%) \\
+\midrule
+1 &          7 &      7 &  0.00 \\
+2 &         56 &     56 &  0.00 \\
+3 &        398 &    201 & 49.50 \\
+4 &      2\,597 &    883 & 66.00 \\
+5 &     16\,717 &  2\,262 & 86.47 \\
+6 &    101\,898 &  7\,289 & 92.85 \\
+7 &    614\,244 & 18\,673 & 96.96 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.85\textwidth]{figures/minimax_vs_alphabeta.pdf}
+  \caption{Minimax vs alpha--beta node expansions on the empty board.}
+  \label{fig:comparison}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.85\textwidth]{figures/minimax_nodes.pdf}
+  \caption{Minimax node expansions across four board configurations.}
+  \label{fig:minimax}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.85\textwidth]{figures/alphabeta_nodes.pdf}
+  \caption{Alpha-beta node expansions across four board configurations.}
+  \label{fig:alphabeta}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.85\textwidth]{figures/pruning_efficiency.pdf}
+  \caption{Pruning efficiency across four board configurations.}
+  \label{fig:pruning}
+\end{figure}
+
+\subsection{Analysis}
+
+The empirical results confirm the theoretical expectation that minimax node counts grow exponentially with depth. Across all four board configurations, each additional depth level increases the minimax node count by a factor of roughly 7, consistent with the $O(b^d)$ complexity and the branching factor of Connect Four.
+
+Alpha-beta pruning produces dramatic reductions at every depth above 2. At depths~1 and~2, the tree is too shallow for any cutoffs to occur. From depth~3 onward, alpha-beta consistently eliminates more than half the nodes, rising to over 96\% across all four configurations by depth~7 (Figure~\ref{fig:pruning}). The pruning efficiency continues to increase with depth because deeper trees offer more opportunities for cutoffs.
+
+The execution time results (Table~\ref{tab:time}) mirror the node count pattern. At depth~7, minimax takes 1,129 milliseconds while alpha-beta takes 23 milliseconds.
+
+The four board configurations produce similar pruning efficiencies at depth~7, despite representing very different game states. This consistency suggests that the centre-first move ordering is effective across all stages of the game, not just the symmetric opening position.
+
+% ====================================================================================
+\section{Dynamic Difficulty Adjustment}
+% ====================================================================================
+
+\subsection{Technique Selection and Justification}
+
+Dynamic difficulty adjustment was selected as the advanced AI technique because it directly addresses a core gameplay problem i.e. a fixed-strength AI is either too easy or too hard for most players. In a turn-based adversarial game like Connect Four, the AI's search depth determines its playing strength almost entirely. A depth-8 search plays near-optimally and will beat most human players, while a depth-1 search plays randomly and offers no challenge. DDA bridges this gap by adjusting the AI's strength at runtime based on the player's performance, without requiring the player to manually select a difficulty setting \cite{hunicke2005}.
+
+\subsection{Design}
+
+The DDA system defines five discrete difficulty levels. Each level maps to a search depth and a mistake probability:
+
+\begin{table}[H]
+\centering
+\caption{DDA difficulty levels}
+\label{tab:dda}
+\begin{tabular}{@{}ccc@{}}
+\toprule
+Level & Search Depth & Mistake Chance \\
+\midrule
+1 & 1 & 50\% \\
+2 & 2 & 30\% \\
+3 & 4 & 15\% \\
+4 & 6 & 5\% \\
+5 & 8 & 0\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The search depth controls how far ahead the AI looks. At level~1 the AI evaluates only immediate moves, producing weak play. At level~5 the AI searches 8 moves ahead and plays near-optimally.
+
+The mistake chance introduces controlled randomness. When the AI is about to move, it rolls a random number. If the roll falls below the mistake chance, the AI selects a random legal column instead of running the minimax search. This causes the AI to make genuinely bad moves at lower difficulty levels.
+
+\subsection{Adjustment Mechanism}
+
+The DDA uses a streak-based adjustment with a threshold of two consecutive results. The system tracks a \texttt{winStreak} counter that increments when the player wins and decrements (into negative values) when the AI wins. A draw resets the direction but does not change the counter magnitude.
+
+When the player wins two games in a row, the difficulty level increases by one. When the AI wins two in a row, the difficulty decreases by one and the streak resets. The difficulty is clamped between level~1 and level~5. This mechanism was chosen for its simplicity and responsiveness.
+
+\subsection{Integration with Core System}
+
+The \texttt{DifficultyManager} is a plain C\# class that exposes two read-only properties i.e. \texttt{SearchDepth} and \texttt{MistakeChance}. The \texttt{GameController} reads these before each AI move and passes them to the solver:
+
+\begin{itemize}
+  \item If \texttt{MistakeChance} is greater than zero, the controller calls \texttt{FindBestMoveWithDifficulty}, which rolls the random number internally and either returns a random column or delegates to the full minimax search.
+  \item If \texttt{MistakeChance} is zero (level~5), the controller calls \texttt{FindBestMove} directly with alpha-beta pruning enabled.
+\end{itemize}
+
+\subsection{Evaluation of Effectiveness}
+
+The DDA system was evaluated through playtesting sessions. The key observations are:
+
+\begin{itemize}
+  \item \textbf{Mistake quality.} At level~1 (50\% mistake chance), the AI frequently makes obviously bad moves, including dropping pieces into columns that give the player an immediate win. This produces easy victories but feels dishonest rather than challenging. At level~2 (30\% mistake chance), the mistakes are less frequent and less noticeable, producing a more natural-feeling weaker opponent.
+
+  \item \textbf{Top-level strength.} At level~5 (depth~8, 0\% mistakes), the AI plays strong Connect Four. It controls the centre, builds threats systematically, and blocks most player threats. However, it can still be beaten by exploiting the centre-column bias in the heuristic.
+\end{itemize}
+% ====================================================================================
+\section{Ethical Analysis}
+% ====================================================================================
+
+\subsection{Emotional AI and Manipulation vs Empathy}
+
+The DDA system in this project blurs the line between empathetic design and emotional manipulation. The system aims to support the player by keeping the challenge level appropriate. This reduces frustration for weaker players and prevents boredom for stronger ones. This aligns with the empathetic view of adaptive AI. The system responds to the player's demonstrated emotional state (inferred through win/loss patterns) and adjusts accordingly \cite{hunicke2005}.
+
+On the other hand, the same mechanism can be read as manipulative. At lower difficulty levels, the AI deliberately makes random moves up to 50\% of the time. The player is not told that the AI is intentionally playing badly. They experience a weaker opponent and may attribute their wins to their own improvement. This manufactured sense of competence, while well-intentioned, is a form of emotional manipulation. The system shapes how the player feels about their own skill without their informed consent. Yannakakis and Togelius \cite{yannakakis2018} note that adaptive systems which alter player experience without disclosure risk crossing the line from supportive design into exploitative design, particularly when the adaptation is invisible.
+
+The history of arcade fighting games provides a cautionary precedent. Titles such as \textit{Mortal Kombat} (1992) employed aggressive difficulty adjustment explicitly designed to maximise coin insertion rather than player enjoyment \cite{GameAIBook2004}. The AI in these cabinets used input reading, reacting to the player's button presses on the same frame they were entered, before the corresponding animation was even visible. This produced opponents that felt unfairly reactive. After a player lost and inserted another coin, the difficulty would temporarily drop for the first round, giving a taste of success before ramping back up. This created a deliberate cycle of loss, payment, brief hope, and repeated loss. The DDA system in the Connect Four game developed for this project could be repurposed to be financially exploitative in a similar manner.
+
+\subsection{Bias in the AI Model}
+
+The heuristic evaluation function contains a structural bias toward the centre column. Pieces placed in column~3 receive a fixed bonus of $+6$ per piece because centre positions participate in more possible four-in-a-row lines. While strategically sound, this bias makes the AI's play style predictable. It will almost always open with a centre drop and consistently favour central positions. Experienced players can exploit this predictability by drawing play toward the edges, resulting in an uneven challenge that does not reflect the intended difficulty level.
+
+The symmetric scoring of offensive and defensive threats introduces a subtler concern. The sliding window analysis assigns equal weight to the AI's threats and the opponent's threats ($+100$ for a three-in-a-row vs $-100$ for the opponent's). At shallow search depths, the AI may fail to block an opponent's winning threat because it cannot see far enough ahead to recognise the danger. At lower difficulty levels, where search depth is intentionally reduced, this behaviour produces the intended effect as it makes the AI easier to beat. However, at higher difficulty levels where the search depth is sufficient to detect threats, the equal weighting means the AI treats building its own position and blocking the opponent as equally important. Creating a defensive bias by weighting opponent threats slightly higher would produce a more resilient AI at the top difficulty levels without affecting the intentionally weaker play at lower levels.
+
+Connect Four also has an inherent first-mover advantage: with perfect play, Player~1 always wins \cite{allis1988}. The system assigns the human to Player~1 without disclosing this advantage. A player unaware of this asymmetry may misattribute their wins to skill or to the DDA system working correctly, when in fact they benefit from a structural advantage that has nothing to do with either.
+
+\subsection{Privacy, Consent, and Data Protection}
+
+The system tracks and stores player performance data through the \texttt{DifficultyManager}'s game history. This performance data does not constitute "personal" information. This data is not stored permanently. It is only temporarily stored in memory for the duration of the play session. The data is not transmitted over a network. So there is no risk of violating the Protection of Personal Information Act (PoPIA), and no general moral concerns about how this Connect Four game handles players' data.
+
+\subsection{Cultural Sensitivity and Accessibility}
+
+Connect Four is a very abstract game, with no depiction of human characters or human cultures (or anything even resembling human characters or cultures). There is negligible risk of cultural insensitivity. The only plausible cultural oversight that might be present, is that this Connect Four game does not account for how different cultures view difficulty. Some cultures might be predisposed to a fair challenge, while others might enjoy incredibly unfair challenges and might lean towards games where you have to overcome seemingly insurmountable odds. By not explicitly disclosing the DDA system and not adding a setting for it to be toggled on/off, this potential inter-cultural nuance is not accounted for.
+
+The game's visual design raises accessibility considerations. Player pieces are distinguished only by colour (red vs yellow), with no shape or pattern differentiation. Players with red-green colour vision deficiency may have difficulty distinguishing the two players' pieces, particularly on the dark board background.
+
+The UI is in English only, which is a language barrier for non-English speakers.
+
+The controls require use of a mouse and keyboard. There is no built-in support for alternative input devices. This is an accessibility barrier for players who are unable to operate a mouse and keyboard.
+
+% ====================================================================================
+\section{Discussion}
+% ====================================================================================
+
+\subsection{Technical Challenges}
+
+The most persistent technical challenge was getting the minimax search to return correct results at every depth. Early in development, the AI would consistently choose losing moves because the \texttt{DropPiece} and \texttt{UndoMove} methods were not perfectly symmetric. \texttt{DropPiece} places a piece for the current player and then switches to the other player, so \texttt{UndoMove} must also switch the player back in addition to clearing the cell and decrementing the move counter. A mismatch between these two methods meant the board state silently drifted during the recursive search, producing evaluations from the wrong player's perspective. This was difficult to diagnose because the AI still made plausible-looking moves at shallow depths. The bug only became obvious at depth~5 and above, where the accumulated drift caused clearly irrational play.
+
+Balancing the heuristic weights required significant experimentation. The initial implementation used equal weights for two-in-a-row and three-in-a-row threats, which caused the AI to spread pieces thinly across the board rather than building concentrated threats. The final weights (100 for three-in-a-row, 10 for two-in-a-row, 1 for single pieces) were arrived at through repeated playtesting. The centre column bonus of $+6$ per piece was also tuned iteratively. Values below 4 made the AI ignore the centre entirely, while values above 10 made it play the centre column obsessively even when better moves were available elsewhere.
+
+Performance at higher search depths was a practical concern throughout development. At depth~7 without alpha-beta pruning, the minimax search explores nearly one million nodes (Table~\ref{tab:nodes}), which caused noticeable frame freezes in Unity. The fix this, a short delay timer was added before the AI move (\texttt{AITurnDelay}) which masked any remaining computation time by making the pause feel intentional rather than like a freeze.
+
+\subsection{Design Trade-offs}
+
+
+The most significant trade-off in the project is between search depth and response time. Deeper searches produce stronger AI play, but the computation time grows exponentially. At depth~7 with alpha-beta pruning, the AI responds in roughly 23 milliseconds, which is imperceptible to the player. At depth~8, this rises to around 100--200 milliseconds, still acceptable but beginning to feel sluggish. Beyond depth~10, the delay becomes disruptive. The DDA system's difficulty levels were designed around this constraint: the maximum difficulty uses depth~8, which is the deepest the AI can search without producing a noticeable pause. A stronger AI would require either a time-budgeted search (such as iterative deepening) or algorithmic improvements like transposition tables, both of which were considered out of scope for this project.
+
+The heuristic evaluation function trades complexity for speed. A more sophisticated heuristic could consider factors such as odd/even row parity, threat connectivity, or the number of available responses to each threat. However, the evaluation function is called at every leaf node of the search tree, which can potentially require tens of thousands of evaluations per move, depending on the depth. The current design uses only a sliding window count and a centre column bonus, both of which are $O(1)$ per cell and require no supplementary data structures. This means that deeper searches remain practical. A heavier heuristic might produce better evaluations at shallow depths but would reduce the achievable search depth, likely resulting in weaker overall play.
+
+The DDA system's streak threshold of two consecutive wins/losses represents a trade-off between responsiveness and stability. A threshold of one would make the system react immediately to every result, causing instant difficulty adjustments, resulting in the player experiencing a dissatisfying difficulty too often. A threshold of three or four would be more stable but slower to adapt, resulting in the same issue. The choice of two struck a good balance between responsiveness and stability.
+
+The decision to use in-place move and undo (\texttt{DropPiece}/\texttt{UndoMove}) rather than cloning the board at each search node was a memory trade-off. Cloning is conceptually simpler and eliminates the risk of undo bugs, but it allocates a new 6$\times$7 array at every node. At depth~7 with alpha-beta pruning, this would mean roughly 22,000 array allocations per AI move, which can trigger garbage collection pauses in Unity. The in-place approach allocates nothing during the search, at the cost of requiring strict symmetry between \texttt{DropPiece} and \texttt{UndoMove}. This requirement, as discussed in the technical challenges, was the source of the most difficult bug encountered during development.
+
+
+\subsection{System Integration Difficulties}
+
+Connecting the board art to the runtime controller proved more difficult than expected. The board was created with cells (\texttt{Cell\_0\_0} through \texttt{Cell\_5\_6}), and the controller finds them at startup using \texttt{Transform.Find}. This name-based coupling is fragile. Renaming a single cell in the hierarchy, or changing the naming convention in the generator without updating the controller, silently breaks the lookup and causes a runtime crash.
+
+Integrating the \texttt{DifficultyManager} with the solver was resulted in data-flow issues. The \texttt{DifficultyManager} determines the search depth and mistake chance, but the \texttt{MinimaxSolver}'s \texttt{FindBestMoveWithDifficulty} method handles the mistake logic internally. It rolls a random number and either returns a random move or delegates to the full search. This means the "mistake" path bypasses the minimax search entirely and does not update the \texttt{NodesExplored} or \texttt{ElapsedMilliseconds} counters. As a result, the performance statistics displayed in the UI are misleading when the AI makes a deliberate mistake. The stats show zero nodes explored, which could confuse a player or evaluator examining the system's behaviour. A cleaner design would run the full search regardless and only discard the result when making a mistake, preserving accurate statistics at the cost of wasted computation.
+
+The \texttt{PerformanceTestController} shares the same model classes as the game but runs independently, creating its own \texttt{PerformanceProfiler} and solver instances. This independence is useful for running experiments without playing a game, but it also means any change to the model interfaces must be reflected in both controllers. During development, changing the \texttt{FormatResultsCSV} method signature in the profiler broke the test controller without producing an error in the game controller, because the game controller used a different formatting method that had since been removed. This kind of silent divergence is a maintenance risk of having two controllers that share models but do not share a common interface.
+
+\subsection{Limitations}
+
+The search does not use iterative deepening. The current implementation searches to a fixed depth determined by the difficulty level. Iterative deepening would search to depth~1, then depth~2, and so on, using the results of each shallower search to improve move ordering for the next. This produces better alpha-beta pruning and allows the search to be time-budgeted rather than depth-budgeted. The AI could search as deep as possible within a fixed time limit. Without iterative deepening, the system cannot guarantee a response time, only a response depth, introducing potential design/player experience concerns with unreliable responsiveness.
+
+The DDA system adjusts only two parameters i.e. search depth and random mistake probability. It does not alter the heuristic weights, the move ordering strategy, or the AI's playing style. A player who consistently loses to centre-column play will face the same centre-focused AI at a lower depth, which may still feel repetitive. A more sophisticated DDA system could vary the heuristic itself to produce qualitatively different opponents rather than simply weaker or stronger versions of the same one.
+
+The DDA evaluation relies entirely on win/loss outcomes and does not consider game quality. A player who wins by a single move after 40 turns and a player who wins in 8 turns by exploiting an obvious AI mistake both register as a player win. The system cannot distinguish between a narrow victory that suggests appropriate difficulty and a dominant victory that suggests the difficulty is too low. Incorporating game length or margin of victory into the adjustment logic would produce better adaptation.
+
+The game lacks stylistic flair. There is no audio feedback, no piece drop animation, and no visual indication of winning/losing when a game ends. These are not AI limitations, but they affect the overall player experience.
+
+
+\subsection{Future Improvements}
+
+\begin{itemize}
+  \item \textbf{Iterative deepening.} This would allow more progressive pruning and would allow designers to have greater control over the game's responsiveness.
+
+\item \textbf{Transparent adaptation.} The UI should describe what changes at each difficulty level in plain language (e.g.\ ``AI is thinking 4 moves ahead'' rather than just ``Difficulty: 3/5''), and inform the player when the difficulty has been adjusted and why.
+
+  \item \textbf{A more complex DDA system.} DDA system should consider game quality metrics (such as game length) rather than simply relying on winning/losing streaks. This will allow difficulty to be adjusted more accurately
+
+  \item \textbf{Filtered mistake moves.} At lower difficulty levels, the random move selection should exclude moves that immediately hand the opponent a win. This maintains the illusion of a coherent but weaker opponent rather than one that is obviously broken, reducing the manipulative quality of the DDA.
+
+  \item \textbf{Manual difficulty override.} Allowing the player to lock the difficulty at a chosen level gives agency and eliminates any potential cultural oversights.
+
+  \item \textbf{Colour-blind accessible design.} Piece colours should be supplemented with distinct shapes or patterns (e.g.\ circles vs crosses) so that colour is not the sole differentiator.
+
+    \item \textbf{First-mover disclosure.} The UI should note that Player~1 has a structural advantage in Connect Four, so players can interpret their results in context.
+
+\item \textbf{Assymmetric weighting of AI vs Player threats.} The heuristic evaluation function should give greater weight to the opponent's threats, to produce a defensive bias. This would result in more resilient AI gameplay at higher difficulty levels, while not affecting the difficulty of the lower difficulty levels.
+
+\item \textbf{Qualitative DDA.} Experimenting with different heuristic weights at the different difficulty levels can result in a more profound difficulty scaling system i.e. one that alters the AI's playstyle rather than solely relying on simple difficulty scaling.
+
+\item \textbf{Artistic flair.} Adding sound effects and greater visual feedback will result in a more engaging player experience.
+
+\end{itemize}
+
+% ====================================================================================
+\section{Conclusion}
+% ====================================================================================
+
+This project implemented a playable Connect Four prototype with a minimax-based AI, alpha-beta pruning, a heuristic evaluation function, and a dynamic difficulty adjustment system. The empirical results demonstrate that alpha-beta pruning reduces node expansions by over 97\% at depth~7 across all tested board configurations, bringing execution time from over one second down to 23 milliseconds without changing the move selected.
+
+The DDA system successfully adjusts the AI's playing strength at runtime through search depth and controlled mistake probability. Playtesting showed that the difficulty adjustments can be felt. The AI is weak at lower difficulties and strong at higher difficulties.
+
+The ethical analysis identified several concerns relevant to adaptive game AI i.e. the boundary between empathetic design and emotional manipulation, the historical precedent of exploitative DDA in arcade games, structural biases in the heuristic evaluation, and accessibility gaps in the visual and input design. Mitigation strategies were proposed for each, including transparent difficulty communication, filtered mistake moves, and colour-blind accessible piece design.
+
+
+
+
+% ====================================================================================
+\printbibliography
+% ====================================================================================
+
+\end{document}

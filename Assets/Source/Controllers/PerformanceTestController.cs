@@ -60,7 +60,7 @@ namespace DIGA7009A.Controllers
 
     private void ExportResultsToCSV( List<List<ProfileResult>> allResults )
     {
-      string directory = Application.dataPath + "/Assets/PerformanceResults";
+      string directory = Application.dataPath + "/PerformanceResults";
       if( !Directory.Exists( directory ) )
       {
         Directory.CreateDirectory( directory );
